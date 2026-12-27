@@ -583,8 +583,8 @@ strip = "none"
 # changes, and IME context transitions.
 # `nagy/neomacs-winit` `neomacs-0.31.0-beta.5` branch on top of
 # `neomacs-deps/winit` a0985aed; adds `ModifiersState::HYPER` from XKB's Hyper
-# virtual modifier.
-winit = { git = "https://github.com/nagy/neomacs-winit", rev = "a552a0ea962d6853102884c051de862f32040abb" }
+# virtual modifier and forwards synthetic core X11 `MotionNotify` events.
+winit = { git = "https://github.com/nagy/neomacs-winit", rev = "c4efd1985dec74408aa13e19726e87ea9d6594d7" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
