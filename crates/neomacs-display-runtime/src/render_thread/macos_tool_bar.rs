@@ -422,6 +422,7 @@ fn cook_ns_event_modifier_flags(flags: NSEventModifierFlags, policy: &ModifierPo
             NS_DEVICE_LEFT_ALT_MASK,
             NS_DEVICE_RIGHT_ALT_MASK,
         ),
+        hyper: false,
     };
     let mut bits = policy.cook(raw, ModifierEventKind::Mouse).bits();
     if flags.contains(NSEventModifierFlags::Function)

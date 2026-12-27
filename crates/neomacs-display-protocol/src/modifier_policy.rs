@@ -117,6 +117,10 @@ pub struct RawModifiers {
     pub ctrl: Option<ModifierSideState>,
     pub command: Option<ModifierSideState>,
     pub option: Option<ModifierSideState>,
+    /// XKB's Hyper virtual modifier.  GNU's X11 backend reports Hyper
+    /// directly through the `hyper_modifier` bit; the NS policy grammar has
+    /// no physical slot for it, so `cook` passes it through uncooked.
+    pub hyper: bool,
 }
 
 /// Which physical key the policy configures.
@@ -400,11 +404,16 @@ impl ModifierPolicy {
     }
 
     /// `EV_MODIFIERS2` + `ev_modifiers_helper': cook raw facts for one event
-    /// kind into transport bits.
+    /// kind into transport bits.  Hyper is passed through directly, like
+    /// X11's `hyper_modifier`, because no NS policy variable names a kind for
+    /// a physical Hyper key.
     pub fn cook(&self, raw: RawModifiers, kind: ModifierEventKind) -> TransportModifierBits {
         let mut bits = TransportModifierBits::default();
         if raw.shift {
             bits.set(TransportModifierBit::Shift);
+        }
+        if raw.hyper {
+            bits.set(TransportModifierBit::Hyper);
         }
         cook_family(
             &mut bits,

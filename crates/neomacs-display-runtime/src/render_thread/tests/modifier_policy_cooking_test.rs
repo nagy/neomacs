@@ -143,6 +143,17 @@ fn side_tracking_feeds_the_policy() {
     assert!(bits.get(TransportModifierBit::Meta));
 }
 
+/// XKB's Hyper virtual modifier arrives through winit's `ModifiersState`
+/// and cooks to the Hyper transport bit independently of the NS policy.
+#[test]
+fn hyper_state_cooks_the_hyper_bit() {
+    let mut app = make_test_app();
+    app.modifier_state = ModifiersState::HYPER;
+    let bits = app.cook_modifiers(ModifierEventKind::Ordinary);
+    assert!(bits.get(TransportModifierBit::Hyper));
+    assert!(!bits.get(TransportModifierBit::Super));
+}
+
 /// The mouse-kind cooking feeds `self.modifiers` (pointer, menus,
 /// webviews), and policy-cooked alt/hyper count as command modifiers for
 /// the committed-text gate (`src/nsterm.m:7318-7339`).
@@ -186,6 +197,7 @@ fn side_states_cook_like_ev_modifiers_helper() {
                     ctrl: None,
                     command: side,
                     option: None,
+                    hyper: false,
                 },
                 ModifierEventKind::Ordinary,
             )

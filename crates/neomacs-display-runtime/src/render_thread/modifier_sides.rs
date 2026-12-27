@@ -99,12 +99,14 @@ impl ModifierSides {
         ctrl_down: bool,
         command_down: bool,
         option_down: bool,
+        hyper_down: bool,
     ) -> neomacs_display_protocol::RawModifiers {
         neomacs_display_protocol::RawModifiers {
             shift: shift_down,
             ctrl: self.control.sides(ctrl_down),
             command: self.command.sides(command_down),
             option: self.option.sides(option_down),
+            hyper: hyper_down,
         }
     }
 }

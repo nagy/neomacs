@@ -4,7 +4,7 @@ use neomacs_display_protocol::ModifierSideState;
 #[test]
 fn aggregate_up_reports_no_family() {
     let sides = ModifierSides::default();
-    let raw = sides.to_raw(false, false, false, false);
+    let raw = sides.to_raw(false, false, false, false, false);
     assert_eq!(raw.ctrl, None);
     assert_eq!(raw.command, None);
     assert_eq!(raw.option, None);
@@ -13,7 +13,7 @@ fn aggregate_up_reports_no_family() {
 #[test]
 fn unobserved_sides_fall_back_to_gnus_left_rule() {
     let sides = ModifierSides::default();
-    let raw = sides.to_raw(false, false, true, false);
+    let raw = sides.to_raw(false, false, true, false, false);
     assert_eq!(raw.command, Some(ModifierSideState::Unknown));
 }
 
@@ -21,7 +21,7 @@ fn unobserved_sides_fall_back_to_gnus_left_rule() {
 fn observed_left_side_maps_to_left_only() {
     let mut sides = ModifierSides::default();
     sides.observe_key(TrackedModifier::Command, TrackedSide::Left, true);
-    let raw = sides.to_raw(false, false, true, false);
+    let raw = sides.to_raw(false, false, true, false, false);
     assert_eq!(raw.command, Some(ModifierSideState::LeftOnly));
 }
 
@@ -29,7 +29,7 @@ fn observed_left_side_maps_to_left_only() {
 fn observed_right_side_maps_to_right_only() {
     let mut sides = ModifierSides::default();
     sides.observe_key(TrackedModifier::Option, TrackedSide::Right, true);
-    let raw = sides.to_raw(false, false, false, true);
+    let raw = sides.to_raw(false, false, false, true, false);
     assert_eq!(raw.option, Some(ModifierSideState::RightOnly));
 }
 
@@ -38,7 +38,7 @@ fn both_sides_observed_down_map_to_both() {
     let mut sides = ModifierSides::default();
     sides.observe_key(TrackedModifier::Option, TrackedSide::Left, true);
     sides.observe_key(TrackedModifier::Option, TrackedSide::Right, true);
-    let raw = sides.to_raw(false, false, false, true);
+    let raw = sides.to_raw(false, false, false, true, false);
     assert_eq!(raw.option, Some(ModifierSideState::Both));
 }
 
@@ -48,7 +48,7 @@ fn released_side_stops_claiming_its_side() {
     sides.observe_key(TrackedModifier::Command, TrackedSide::Left, true);
     sides.observe_key(TrackedModifier::Command, TrackedSide::Left, false);
     sides.observe_key(TrackedModifier::Command, TrackedSide::Right, true);
-    let raw = sides.to_raw(false, false, true, false);
+    let raw = sides.to_raw(false, false, true, false, false);
     assert_eq!(raw.command, Some(ModifierSideState::RightOnly));
 }
 
@@ -58,7 +58,7 @@ fn reset_forgets_every_observation() {
     sides.observe_key(TrackedModifier::Command, TrackedSide::Left, true);
     sides.observe_key(TrackedModifier::Option, TrackedSide::Right, true);
     sides.reset();
-    let raw = sides.to_raw(false, false, true, true);
+    let raw = sides.to_raw(false, false, true, true, false);
     assert_eq!(raw.command, Some(ModifierSideState::Unknown));
     assert_eq!(raw.option, Some(ModifierSideState::Unknown));
 }
@@ -67,7 +67,7 @@ fn reset_forgets_every_observation() {
 fn families_track_independently() {
     let mut sides = ModifierSides::default();
     sides.observe_key(TrackedModifier::Control, TrackedSide::Left, true);
-    let raw = sides.to_raw(true, true, true, true);
+    let raw = sides.to_raw(true, true, true, true, false);
     assert_eq!(raw.ctrl, Some(ModifierSideState::LeftOnly));
     assert_eq!(raw.command, Some(ModifierSideState::Unknown));
     assert_eq!(raw.option, Some(ModifierSideState::Unknown));
@@ -78,4 +78,11 @@ fn family_sides_default_is_unobserved() {
     let family = FamilySides::default();
     assert_eq!(family.sides(true), Some(ModifierSideState::Unknown));
     assert_eq!(family.sides(false), None);
+}
+
+#[test]
+fn raw_hyper_modifier_is_forwarded() {
+    let sides = ModifierSides::default();
+    let raw = sides.to_raw(false, false, false, false, true);
+    assert!(raw.hyper);
 }

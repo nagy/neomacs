@@ -100,6 +100,7 @@ fn cooking_command_yields_super_by_default() {
         ctrl: None,
         command: Some(ModifierSideState::LeftOnly),
         option: None,
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert_eq!(bits.get(TransportModifierBit::Super), true);
@@ -121,6 +122,7 @@ fn cooking_reports_swapped_command_and_option() {
         ctrl: None,
         command: Some(ModifierSideState::LeftOnly),
         option: Some(ModifierSideState::LeftOnly),
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Meta));
@@ -141,6 +143,7 @@ fn cooking_option_none_yields_no_option_bits() {
         ctrl: None,
         command: Some(ModifierSideState::LeftOnly),
         option: Some(ModifierSideState::LeftOnly),
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Meta)); // Command -> meta
@@ -159,6 +162,7 @@ fn right_side_inherits_left_when_mapped_to_left() {
         ctrl: None,
         command: Some(ModifierSideState::RightOnly),
         option: None,
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Meta)); // inherited from left
@@ -177,6 +181,7 @@ fn both_sides_down_parse_both_assignments() {
         ctrl: None,
         command: Some(ModifierSideState::Both),
         option: None,
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Meta)); // left
@@ -193,6 +198,7 @@ fn unknown_side_uses_left_assignment() {
         ctrl: None,
         command: Some(ModifierSideState::Unknown),
         option: None,
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Meta));
@@ -213,6 +219,7 @@ fn function_kind_uses_the_function_slot() {
         ctrl: None,
         command: None,
         option: Some(ModifierSideState::RightOnly),
+        hyper: false,
     };
     assert!(
         !policy
@@ -225,6 +232,7 @@ fn function_kind_uses_the_function_slot() {
         ctrl: None,
         command: None,
         option: Some(ModifierSideState::RightOnly),
+        hyper: false,
     };
     assert!(
         policy
@@ -244,6 +252,7 @@ fn shift_is_reported_but_never_cooks_a_command_chord() {
         ctrl: None,
         command: None,
         option: None,
+        hyper: false,
     };
     let bits = policy.cook(raw, ModifierEventKind::Ordinary);
     assert!(bits.get(TransportModifierBit::Shift));
@@ -265,6 +274,7 @@ fn ctrl_symbol_maps_to_the_ctrl_bit() {
         ctrl: None,
         command: Some(ModifierSideState::LeftOnly),
         option: None,
+        hyper: false,
     };
     assert!(
         policy
@@ -284,6 +294,7 @@ fn meta_and_alt_are_distinct_bits() {
         ctrl: None,
         command: None,
         option: Some(ModifierSideState::LeftOnly),
+        hyper: false,
     };
     let meta_bits = meta_policy.cook(raw, ModifierEventKind::Ordinary);
     let alt_bits = alt_policy.cook(raw, ModifierEventKind::Ordinary);
@@ -291,4 +302,21 @@ fn meta_and_alt_are_distinct_bits() {
     assert!(!meta_bits.get(TransportModifierBit::Alt));
     assert!(alt_bits.get(TransportModifierBit::Alt));
     assert!(!alt_bits.get(TransportModifierBit::Meta));
+}
+
+/// XKB's Hyper virtual modifier is reported directly as Hyper, matching
+/// X11's `hyper_modifier` and independent of the NS policy variables.
+#[test]
+fn raw_hyper_modifier_reports_hyper() {
+    let policy = ModifierPolicy::gnu_ns_default();
+    let raw = RawModifiers {
+        shift: false,
+        ctrl: None,
+        command: None,
+        option: None,
+        hyper: true,
+    };
+    let bits = policy.cook(raw, ModifierEventKind::Ordinary);
+    assert!(bits.get(TransportModifierBit::Hyper));
+    assert!(!bits.get(TransportModifierBit::Super));
 }

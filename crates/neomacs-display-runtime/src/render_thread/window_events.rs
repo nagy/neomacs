@@ -112,6 +112,7 @@ impl RenderApp {
             self.modifier_state.control_key(),
             self.modifier_state.meta_key(),
             self.modifier_state.alt_key(),
+            self.modifier_state.hyper_key(),
         );
         self.modifier_policy.cook(raw, kind)
     }
@@ -915,13 +916,14 @@ impl RenderApp {
                 // correspond to (`src/nsterm.m:425`).
                 self.modifiers = self.cook_modifiers(ModifierEventKind::Mouse).bits();
                 tracing::debug!(
-                    "ModifiersChanged: old=0x{:x} new=0x{:x} shift={} ctrl={} alt={} super={}",
+                    "ModifiersChanged: old=0x{:x} new=0x{:x} shift={} ctrl={} alt={} super={} hyper={}",
                     old_modifiers,
                     self.modifiers,
                     state.shift_key(),
                     state.control_key(),
                     state.alt_key(),
-                    state.meta_key()
+                    state.meta_key(),
+                    state.hyper_key()
                 );
                 if self.modifiers != old_modifiers {
                     self.record_idle_dim_activity(window_id);
