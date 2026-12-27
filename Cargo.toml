@@ -544,8 +544,10 @@ strip = "none"
 
 [patch.crates-io]
 # Never vendor dependencies into this repository. Patched crates live in the
-# `neomacs-deps` organization (https://github.com/neomacs-deps). Reference an
-# exact Git revision and describe the fork branch and its patches beside it.
+# `neomacs-deps` organization (https://github.com/neomacs-deps), except winit,
+# which uses the `nagy/neomacs-winit` fork for the XKB Hyper modifier fix.
+# Reference an exact Git revision and describe the fork branch and its patches
+# beside it.
 # `x11-popup-main` branch: one popup commit on top of the
 # `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823); the plan
 # is to fold it into `neomacs-0.31.0-beta.5`.
@@ -579,7 +581,10 @@ strip = "none"
 # run loop after queuing a closure and queries borderless maximize state
 # without changing the style mask. Android preserves named keys, modifier
 # changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "a0985aeda26d95824a25a4d41e75affd88cf253d" }
+# `nagy/neomacs-winit` `neomacs-0.31.0-beta.5` branch on top of
+# `neomacs-deps/winit` a0985aed; adds `ModifiersState::HYPER` from XKB's Hyper
+# virtual modifier.
+winit = { git = "https://github.com/nagy/neomacs-winit", rev = "ed7c3dc4e79482f45f680f705dbc6f9f81d42483" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
