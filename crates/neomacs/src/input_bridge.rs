@@ -243,7 +243,7 @@ pub(crate) fn should_log_display_event(event: &DisplayEvent) -> bool {
     !matches!(
         event,
         DisplayEvent::PositionedPointer(PositionedPointerInput {
-            action: PointerAction::Move { .. },
+            action: PointerAction::Move { .. } | PointerAction::Enter { .. },
             ..
         })
     )
@@ -422,6 +422,12 @@ fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorI
             }
         }
         PointerAction::Move { modifiers } => KbInputEvent::MouseMove {
+            x: position.x,
+            y: position.y,
+            modifiers: keyboard::render_modifiers_to_modifiers(modifiers),
+            target_frame_id: position.target_frame_id,
+        },
+        PointerAction::Enter { modifiers } => KbInputEvent::MouseEnter {
             x: position.x,
             y: position.y,
             modifiers: keyboard::render_modifiers_to_modifiers(modifiers),

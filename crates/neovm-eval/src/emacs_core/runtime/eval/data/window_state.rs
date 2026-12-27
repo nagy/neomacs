@@ -5094,6 +5094,9 @@ pub struct FrameManager {
     pub next_window_id: u64,
     pub(crate) window_sequence_origin: WindowSequenceOrigin,
     pub old_selected_window: Option<WindowId>,
+    /// GNU `window.c`'s global `last_mouse_window`: the window under the last
+    /// pointer motion, shared across frames.
+    pub(crate) last_mouse_window: Option<WindowId>,
     /// Windows that were live and have been deleted, with the buffer each was
     /// showing when it went.
     ///
@@ -7350,6 +7353,7 @@ impl Default for FrameManager {
             next_window_id: FIRST_WINDOW_ID.0,
             window_sequence_origin: WindowSequenceOrigin(FIRST_WINDOW_ID),
             old_selected_window: None,
+            last_mouse_window: None,
             deleted_windows: HashMap::default(),
             deleted_frames: HashMap::default(),
             deleted_window_parameters: HashMap::default(),
@@ -11437,6 +11441,7 @@ impl FrameManager {
             next_window_id: FIRST_WINDOW_ID.0,
             window_sequence_origin: WindowSequenceOrigin(FIRST_WINDOW_ID),
             old_selected_window: None,
+            last_mouse_window: None,
             deleted_windows: HashMap::default(),
             deleted_frames: HashMap::default(),
             deleted_window_parameters: HashMap::default(),

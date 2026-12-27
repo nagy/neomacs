@@ -1247,6 +1247,368 @@ fn frame_with_a_divider() -> (crate::emacs_core::Context, crate::window::FrameId
     (eval, frame_id, window_id.0)
 }
 
+fn frame_with_two_side_by_side_windows() -> (
+    crate::emacs_core::Context,
+    crate::window::FrameId,
+    crate::window::WindowId,
+    crate::window::WindowId,
+) {
+    let mut eval = crate::test_utils::new_context();
+    let left_buffer = eval.buffer_manager_mut().create_buffer("autoselect-left");
+    let right_buffer = eval.buffer_manager_mut().create_buffer("autoselect-right");
+    eval.buffer_manager_mut().set_current(left_buffer);
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("autoselect-frame", 200, 100, left_buffer);
+    let left = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let right = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            left,
+            neovm_display::window::SplitDirection::Horizontal,
+            right_buffer,
+            None,
+            neovm_display::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split window");
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        let snapshot = |window_id, x| crate::window::WindowDisplaySnapshot {
+            point_rows: None,
+            window_id,
+            regions: crate::window::PresentedWindowRegions {
+                outer: neomacs_display_protocol::types::Rect::new(x, 0.0, 100.0, 84.0),
+                text_body: neomacs_display_protocol::types::Rect::new(x, 0.0, 100.0, 84.0),
+                ..Default::default()
+            },
+            regions_materialized: true,
+            ..Default::default()
+        };
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            crate::window::geometry::PresentationId::new(1),
+            vec![snapshot(left, 0.0), snapshot(right, 100.0)],
+        )
+        .unwrap();
+    }
+    (eval, frame_id, left, right)
+}
+
+#[test]
+fn mouse_autoselect_window_emits_select_window_for_new_window_entry() {
+    let (mut eval, frame_id, left, right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t)")
+        .expect("enable autoselect");
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse move")
+        .expect("select-window event");
+    assert_eq!(
+        event,
+        Value::list(vec![
+            Value::symbol("select-window"),
+            Value::list(vec![Value::make_window(right.0)]),
+        ])
+    );
+    // Simulate the command loop selecting the emitted window.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .selected_window = right;
+    // Another motion in the same window does not repeat the event.
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 160.0,
+                y: 45.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("repeat motion")
+        .is_none()
+    );
+    // nil disables autoselection without forgetting the last mouse window.
+    eval.eval_str("(setq mouse-autoselect-window nil)")
+        .expect("disable autoselect");
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 50.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("disabled motion")
+        .is_none()
+    );
+    eval.eval_str("(setq mouse-autoselect-window t)")
+        .expect("re-enable autoselect");
+    let left_event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 50.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("left motion")
+        .expect("left select-window event");
+    assert_eq!(
+        left_event,
+        Value::list(vec![
+            Value::symbol("select-window"),
+            Value::list(vec![Value::make_window(left.0)]),
+        ])
+    );
+}
+
+#[test]
+fn mouse_enter_updates_position_without_autoselect_or_last_mouse_window() {
+    let (mut eval, frame_id, _left, right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t focus-follows-mouse t)")
+        .expect("enable autoselect");
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::MouseEnter {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse enter")
+        .is_none(),
+        "PointerEntered must not generate select-window"
+    );
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("motion after enter")
+        .expect("real motion still autoselects");
+    assert_eq!(
+        event,
+        Value::list(vec![
+            Value::symbol("select-window"),
+            Value::list(vec![Value::make_window(right.0)]),
+        ])
+    );
+}
+
+#[test]
+fn mouse_autoselect_window_skips_when_selected_window_is_minibuffer() {
+    let (mut eval, frame_id, _left, _right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t)")
+        .expect("enable autoselect");
+    let minibuffer = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .minibuffer_window
+        .expect("minibuffer window");
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .selected_window = minibuffer;
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("minibuffer motion")
+        .is_none()
+    );
+}
+
+#[test]
+fn mouse_autoselect_window_crosses_frames_only_with_focus_follows_mouse() {
+    let (mut eval, frame1, _left, _right) = frame_with_two_side_by_side_windows();
+    let buffer2 = eval
+        .buffer_manager_mut()
+        .create_buffer("autoselect-frame-2");
+    let frame2 = eval
+        .frame_manager_mut()
+        .create_frame("autoselect-frame-2", 200, 100, buffer2);
+    let window2 = eval
+        .frame_manager()
+        .get(frame2)
+        .expect("second frame")
+        .selected_window;
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame2).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            crate::window::geometry::PresentationId::new(1),
+            vec![crate::window::WindowDisplaySnapshot {
+                point_rows: None,
+                window_id: window2,
+                regions: crate::window::PresentedWindowRegions {
+                    outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 200.0, 84.0),
+                    text_body: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 200.0, 84.0),
+                    ..Default::default()
+                },
+                regions_materialized: true,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    }
+    eval.frame_manager_mut().select_frame(frame1);
+    eval.eval_str("(setq mouse-autoselect-window t focus-follows-mouse nil)")
+        .expect("focus policy nil");
+    assert!(
+        eval.handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 100.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame2.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("cross-frame motion disabled")
+        .is_none()
+    );
+    eval.eval_str("(setq focus-follows-mouse t)")
+        .expect("focus policy t");
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 100.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame2.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("cross-frame motion enabled")
+        .expect("cross-frame select-window event");
+    assert_eq!(
+        event,
+        Value::list(vec![
+            Value::symbol("select-window"),
+            Value::list(vec![Value::make_window(window2.0)]),
+        ])
+    );
+}
+
+#[test]
+fn mouse_autoselect_window_wait_service_queues_select_window() {
+    let (mut eval, frame_id, _left, right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t)")
+        .expect("enable autoselect");
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::MouseMove {
+            x: 150.0,
+            y: 40.0,
+            modifiers: Modifiers::none(),
+            target_frame_id: frame_id.0,
+        });
+    let outcome = eval
+        .service_wait_request_special_input_events()
+        .expect("service mouse motion");
+    assert!(outcome.has_any_activity());
+    assert!(matches!(
+        eval.command_loop_mut()
+            .keyboard
+            .pending_input_events
+            .front(),
+        Some(InputEvent::SelectWindow { window_id }) if window_id.0 == right.0
+    ));
+}
+
+#[test]
+fn mouse_autoselect_window_precedes_tracked_mouse_movement() {
+    let (mut eval, frame_id, _left, _right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t track-mouse t)")
+        .expect("enable autoselect and tracking");
+    let event = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("tracked autoselect motion")
+        .expect("select-window event");
+    assert_eq!(event.cons_car(), Value::symbol("select-window"));
+    assert!(matches!(
+        eval.command_loop_mut()
+            .keyboard
+            .pending_input_events
+            .front(),
+        Some(InputEvent::MouseMove { .. })
+    ));
+}
+
+#[test]
+fn mouse_autoselect_window_records_select_window_in_kbd_macro() {
+    let (mut eval, frame_id, left, _right) = frame_with_two_side_by_side_windows();
+    eval.eval_str("(setq mouse-autoselect-window t)")
+        .expect("enable autoselect");
+    eval.start_kbd_macro_runtime(&[]).expect("start recording");
+    let direct = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 150.0,
+                y: 40.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: frame_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse move")
+        .expect("select-window event");
+    let queued = eval
+        .handle_read_char_input_event(
+            InputEvent::SelectWindow { window_id: left },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("queued select-window")
+        .expect("select-window event");
+    eval.finalize_kbd_macro_runtime_chars();
+    let recorded = eval.end_kbd_macro_runtime().expect("end recording");
+    assert_eq!(recorded, vec![direct, queued]);
+}
+
 /// The observation the render thread delivers ahead of a press at (`x`, `y`).
 fn region_observed_at(
     window: u64,

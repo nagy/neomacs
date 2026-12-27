@@ -101,6 +101,11 @@ pub enum PointerAction {
     Move {
         modifiers: u32,
     },
+    /// Pointer entered a window without motion (X11 `XI_Enter`, etc.).
+    /// Updates the pointer position but must not trigger mouse autoselection.
+    Enter {
+        modifiers: u32,
+    },
     Scroll {
         delta: ScrollDelta,
         modifiers: u32,
@@ -1637,7 +1642,7 @@ impl RenderComms {
         matches!(
             event,
             InputEvent::PositionedPointer(PositionedPointerInput {
-                action: PointerAction::Move { .. },
+                action: PointerAction::Move { .. } | PointerAction::Enter { .. },
                 ..
             })
         ) || matches!(
@@ -1683,6 +1688,7 @@ impl RenderComms {
             InputEvent::PositionedPointer(PositionedPointerInput { action, .. }) => match action {
                 PointerAction::Button { .. } => "positioned-pointer-button",
                 PointerAction::Move { .. } => "positioned-pointer-move",
+                PointerAction::Enter { .. } => "positioned-pointer-enter",
                 PointerAction::Scroll { .. } => "positioned-pointer-scroll",
                 PointerAction::Pinch { .. } => "positioned-pointer-pinch",
                 PointerAction::TouchEnd => "positioned-pointer-touch-end",

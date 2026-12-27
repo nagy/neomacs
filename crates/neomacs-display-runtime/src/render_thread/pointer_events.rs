@@ -1390,10 +1390,15 @@ impl RenderApp {
         }
     }
 
+    /// Update pointer position from a window event. `allow_autoselect` is
+    /// true only for actual pointer motion (`PointerMoved`), matching GNU
+    /// Emacs, where `EnterNotify`/`XI_Enter` and button events do not produce
+    /// `SELECT_WINDOW_EVENT`.
     pub(super) fn handle_cursor_moved(
         &mut self,
         window_id: WindowId,
         position: PhysicalPosition<f64>,
+        allow_autoselect: bool,
     ) {
         self.record_idle_dim_activity(window_id);
         let modifiers = self.modifiers;
@@ -1596,11 +1601,16 @@ impl RenderApp {
                     y: ev_y,
                     target_frame_id: target_fid,
                 };
+                let action = if allow_autoselect {
+                    PointerAction::Move { modifiers }
+                } else {
+                    PointerAction::Enter { modifiers }
+                };
                 match Self::positioned_pointer_input_event(
                     &window_state.render,
                     pointer_owner,
                     position,
-                    PointerAction::Move { modifiers },
+                    action,
                 ) {
                     Ok(input) => {
                         event = Some(input);

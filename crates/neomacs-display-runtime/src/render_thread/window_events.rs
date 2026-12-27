@@ -40,7 +40,7 @@ impl RenderApp {
                 ..
             } => {
                 if primary {
-                    self.handle_cursor_moved(window_id, position);
+                    self.handle_cursor_moved(window_id, position, false);
                     if let Some(button) = button.mouse_button() {
                         self.handle_mouse_input(window_id, state, button);
                     }
@@ -51,12 +51,12 @@ impl RenderApp {
                 position, primary, ..
             } => {
                 if primary {
-                    self.handle_cursor_moved(window_id, position);
+                    self.handle_cursor_moved(window_id, position, false);
                 }
                 Ok(())
             }
             WindowEvent::PointerMoved { position, .. } => {
-                self.handle_cursor_moved(window_id, position);
+                self.handle_cursor_moved(window_id, position, true);
                 Ok(())
             }
             WindowEvent::PointerLeft { .. } => {

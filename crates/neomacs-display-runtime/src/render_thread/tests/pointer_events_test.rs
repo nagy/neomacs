@@ -181,6 +181,95 @@ fn pointer_entered_updates_mouse_position_for_subsequent_scroll_without_motion()
 }
 
 #[test]
+fn pointer_entered_is_not_reported_as_pointer_motion() {
+    use crate::thread_comm::{InputEvent, PointerAction, ThreadComms};
+    use std::sync::{Arc, Mutex};
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{PointerKind, WindowEvent},
+        window::WindowId,
+    };
+
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = WindowId::from_raw(8);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PointerEntered {
+            device_id: None,
+            position: PhysicalPosition::new(120.0, 80.0),
+            primary: true,
+            kind: PointerKind::Mouse,
+        },
+    )
+    .expect("PointerEntered is handled");
+    assert_eq!(
+        app.frame_windows.primary_window().unwrap().render.mouse_pos,
+        (120.0, 80.0)
+    );
+
+    let actions: Vec<PointerAction> = std::iter::from_fn(|| emacs.input_rx.try_recv().ok())
+        .map(|event| match event {
+            InputEvent::Tracked { event, .. } | InputEvent::Observed { event, .. } => *event,
+            other => other,
+        })
+        .filter_map(|event| match event {
+            InputEvent::PositionedPointer(pointer) => Some(pointer.action),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, PointerAction::Move { .. })),
+        "PointerEntered must not look like actual pointer motion: {actions:?}"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, PointerAction::Enter { .. })),
+        "PointerEntered should report a non-motion position update: {actions:?}"
+    );
+
+    app.dispatch_pointer_window_event(
+        window_id,
+        WindowEvent::PointerMoved {
+            device_id: None,
+            position: PhysicalPosition::new(140.0, 90.0),
+            primary: true,
+            source: winit::event::PointerSource::Mouse,
+            timestamp: None,
+        },
+    )
+    .expect("PointerMoved is handled");
+    let moved = std::iter::from_fn(|| emacs.input_rx.try_recv().ok()).any(|event| {
+        let event = match event {
+            InputEvent::Tracked { event, .. } | InputEvent::Observed { event, .. } => *event,
+            other => other,
+        };
+        matches!(
+            event,
+            InputEvent::PositionedPointer(pointer)
+                if matches!(pointer.action, PointerAction::Move { .. })
+        )
+    });
+    assert!(moved, "PointerMoved must produce a motion action");
+}
+
+#[test]
 fn pinch_gesture_dispatches_positioned_pinch_with_modifiers_and_cumulative_scale() {
     use crate::backend::wgpu::NEOMACS_CTRL_MASK;
     use crate::render_thread::pinch_input::CONTINUATION_DX;

@@ -1694,6 +1694,14 @@ pub enum InputEvent {
         modifiers: Modifiers,
         target_frame_id: u64,
     },
+    /// Pointer entered a window without motion. Updates mouse position but
+    /// does not produce `mouse-autoselect-window` selection.
+    MouseEnter {
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+        target_frame_id: u64,
+    },
     /// Semantic pointer observation resolved against the displayed presentation.
     PresentedRegion {
         presentation: u64,
@@ -2521,6 +2529,7 @@ impl InputEvent {
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
             | Self::MouseMove { .. }
+            | Self::MouseEnter { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
@@ -2654,6 +2663,7 @@ impl InputEvent {
                 LockedOutNotice::Silent,
             ),
             Self::MouseMove { .. }
+            | Self::MouseEnter { .. }
             | Self::PresentedRegion { .. }
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
@@ -2757,6 +2767,7 @@ impl InputEvent {
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
             | Self::MouseMove { .. }
+            | Self::MouseEnter { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
@@ -2850,6 +2861,9 @@ impl InputEvent {
                 target_frame_id, ..
             }
             | Self::MouseMove {
+                target_frame_id, ..
+            }
+            | Self::MouseEnter {
                 target_frame_id, ..
             }
             | Self::PresentedRegion {
@@ -2988,6 +3002,7 @@ impl InputEvent {
             | Self::MousePress { .. }
             | Self::MouseRelease { .. }
             | Self::MouseMove { .. }
+            | Self::MouseEnter { .. }
             | Self::PresentedRegion { .. }
             | Self::MouseScroll { .. }
             | Self::PixelScroll { .. }
@@ -5713,6 +5728,23 @@ impl crate::emacs_core::eval::Context {
                 } => {
                     outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
                     self.note_mouse_move_input_event(x, y, target_frame_id);
+                    if let Some(window_id) = self.mouse_autoselect_window_at(x, y, target_frame_id)
+                    {
+                        self.command_loop
+                            .keyboard
+                            .pending_input_events
+                            .push_front(InputEvent::SelectWindow { window_id });
+                    }
+                    idle_policy.resume_idle(self);
+                }
+                InputEvent::MouseEnter {
+                    x,
+                    y,
+                    target_frame_id,
+                    ..
+                } => {
+                    outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    self.note_mouse_move_input_event(x, y, target_frame_id);
                     idle_policy.resume_idle(self);
                 }
                 InputEvent::WindowClose { emacs_frame_id } => {
@@ -7873,9 +7905,13 @@ impl crate::emacs_core::eval::Context {
             }
             InputEvent::SelectWindow { window_id } => {
                 idle_policy.resume_idle(self);
-                Ok(self
-                    .make_lispy_select_window_event(window_id)
-                    .map_or(ReadCharInputOutcome::Consumed, ReadCharInputOutcome::Event))
+                match self.make_lispy_select_window_event(window_id) {
+                    Some(event) => {
+                        self.store_kbd_macro_char(event);
+                        Ok(ReadCharInputOutcome::Event(event))
+                    }
+                    None => Ok(ReadCharInputOutcome::Consumed),
+                }
             }
             InputEvent::NativeNonKey {
                 kind,
@@ -8390,6 +8426,48 @@ impl crate::emacs_core::eval::Context {
                 Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::MouseMove {
+                x,
+                y,
+                modifiers,
+                target_frame_id,
+            } => {
+                self.note_mouse_move_input_event(x, y, target_frame_id);
+                idle_policy.resume_idle(self);
+                let track_mouse = self.track_mouse_enabled();
+                if let Some(window_id) = self.mouse_autoselect_window_at(x, y, target_frame_id)
+                    && let Some(event) = self.make_lispy_select_window_event(window_id)
+                {
+                    if track_mouse {
+                        // Keep the corresponding mouse-movement event for the
+                        // next read, matching GNU's SELECT_WINDOW_EVENT before
+                        // the queued mouse_moved notification.
+                        self.command_loop.keyboard.pending_input_events.push_front(
+                            InputEvent::MouseMove {
+                                x,
+                                y,
+                                modifiers,
+                                target_frame_id,
+                            },
+                        );
+                    } else {
+                        self.forget_last_mouse_glyph();
+                    }
+                    self.store_kbd_macro_char(event);
+                    return Ok(ReadCharInputOutcome::Event(event));
+                }
+                if !track_mouse {
+                    self.forget_last_mouse_glyph();
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                if !self.should_emit_mouse_movement(x, y, target_frame_id) {
+                    return Ok(ReadCharInputOutcome::SuppressedMotion);
+                }
+                self.clear_current_message_for_keyboard_input()?;
+                let event = self.make_lispy_movement(x, y, target_frame_id);
+                self.store_kbd_macro_char(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::MouseEnter {
                 x,
                 y,
                 modifiers: _,
@@ -9736,6 +9814,55 @@ impl crate::emacs_core::eval::Context {
             x.round() as i64,
             y.round() as i64,
         );
+    }
+
+    /// GNU `xterm.c` motion handler's `mouse-autoselect-window` producer.
+    ///
+    /// Returns the live window that entered under the pointer when motion
+    /// should generate a `select-window` event. Delayed values are handled by
+    /// Lisp's `handle-select-window` after the event is delivered.
+    fn mouse_autoselect_window_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+    ) -> Option<neovm_edit::emacs_core::display_metrics::WindowId> {
+        if !self
+            .visible_variable_value_or_nil("mouse-autoselect-window")
+            .is_truthy()
+        {
+            return None;
+        }
+        // Neomacs has no native menu-popup state (`menu-or-popup-active-p` is
+        // always nil), so GNU's `popup_activated` guard has no counterpart.
+
+        let (selected_frame_id, selected_window) = {
+            let frame = self.frames.selected_frame()?;
+            (frame.id, frame.selected_window)
+        };
+        if self.frames.is_minibuffer_window_id(selected_window) {
+            return None;
+        }
+
+        let frame_id = self.resolve_input_frame_id(target_frame_id)?;
+        let focus_follows_mouse = self
+            .visible_variable_value_or_nil("focus-follows-mouse")
+            .is_truthy();
+        if frame_id != selected_frame_id && !focus_follows_mouse {
+            return None;
+        }
+
+        let window = self
+            .frames
+            .get(frame_id)
+            .and_then(|frame| frame.coordinate_hit(x.round() as i64, y.round() as i64))
+            .map(|hit| hit.window);
+        let previous = self.frames.last_mouse_window;
+        self.frames.last_mouse_window = window;
+        match window {
+            Some(window) if Some(window) != previous && window != selected_window => Some(window),
+            Some(_) | None => None,
+        }
     }
 
     fn mouse_fine_grained_tracking_enabled(&self) -> bool {

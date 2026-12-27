@@ -496,7 +496,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         // blocked read; `read-event` then either runs its
         // `special-event-map` handler or returns it like any command event.
         | InputEvent::ThreadEvent { .. } => Command,
-        InputEvent::MouseMove { .. } => MouseMotion,
+        InputEvent::MouseMove { .. } | InputEvent::MouseEnter { .. } => MouseMotion,
         InputEvent::PresentedRegion {
             presentation,
             hit,
