@@ -1,6 +1,6 @@
 use super::{
-    CargoCapability, HostPlatform, PlatformCapabilities, ProductionVideoBackend,
-    validate_capabilities,
+    CargoCapability, HostPlatform, PlatformCapabilities, ProductionCapabilities,
+    ProductionVideoBackend, validate_capabilities,
 };
 
 #[test]
@@ -47,5 +47,21 @@ fn platform_and_video_backend_must_describe_one_real_product() {
     assert_eq!(
         validate_capabilities(HostPlatform::Linux, &linux_full),
         Ok(())
+    );
+}
+
+#[test]
+fn minimal_product_has_no_optional_capabilities() {
+    let capabilities = ProductionCapabilities::for_host_with_minimal(true).unwrap();
+    #[cfg(not(target_os = "windows"))]
+    assert!(capabilities.cargo_features().is_empty());
+    #[cfg(target_os = "windows")]
+    assert_eq!(
+        capabilities.cargo_features(),
+        &[CargoCapability::WindowsTools]
+    );
+    assert_eq!(
+        capabilities.video_backend(),
+        ProductionVideoBackend::None
     );
 }

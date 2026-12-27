@@ -3,6 +3,11 @@ use serde::Deserialize;
 const WORKSPACE_MANIFEST: &str = include_str!(concat!(env!("CARGO_WORKSPACE_DIR"), "/Cargo.toml"));
 const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
+/// Set by the Nix `minimal` package variant to select the fork's no-optional-
+/// capability product (no video, webview, or neo-term) instead of the
+/// platform row in the workspace manifest.
+pub(crate) const MINIMAL_PRODUCT_ENV: &str = "NEOMACS_MINIMAL_PRODUCT";
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum CargoCapability {
@@ -102,19 +107,34 @@ pub(crate) struct ProductionCapabilities(PlatformCapabilities);
 
 impl ProductionCapabilities {
     pub(crate) fn for_host() -> Result<Self, String> {
-        let cargo: CargoManifest = toml::from_str(WORKSPACE_MANIFEST)
-            .map_err(|error| format!("invalid production capability metadata: {error}"))?;
-        let manifest = cargo.workspace.metadata.production_capabilities;
-        if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
-            return Err(format!(
-                "unsupported production capability schema {}; expected {}",
-                manifest.schema_version, SUPPORTED_SCHEMA_VERSION
-            ));
-        }
+        Self::for_host_with_minimal(std::env::var_os(MINIMAL_PRODUCT_ENV).is_some())
+    }
 
+    pub(crate) fn for_host_with_minimal(minimal: bool) -> Result<Self, String> {
         let host = HostPlatform::current()?;
-        let capabilities = host.select(manifest);
-        validate_capabilities(host, &capabilities)?;
+        let capabilities = if minimal {
+            PlatformCapabilities {
+                cargo_features: if matches!(host, HostPlatform::Windows) {
+                    vec![CargoCapability::WindowsTools]
+                } else {
+                    Vec::new()
+                },
+                video_backend: ProductionVideoBackend::None,
+            }
+        } else {
+            let cargo: CargoManifest = toml::from_str(WORKSPACE_MANIFEST)
+                .map_err(|error| format!("invalid production capability metadata: {error}"))?;
+            let manifest = cargo.workspace.metadata.production_capabilities;
+            if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
+                return Err(format!(
+                    "unsupported production capability schema {}; expected {}",
+                    manifest.schema_version, SUPPORTED_SCHEMA_VERSION
+                ));
+            }
+            let capabilities = host.select(manifest);
+            validate_capabilities(host, &capabilities)?;
+            capabilities
+        };
         Ok(Self(capabilities))
     }
 
@@ -129,7 +149,7 @@ impl ProductionCapabilities {
             .map(CargoCapability::feature_name)
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) const fn video_backend(&self) -> ProductionVideoBackend {
         self.0.video_backend
     }

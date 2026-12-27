@@ -11,6 +11,8 @@ pub(crate) mod production_capabilities;
 pub(crate) mod rebuild_check;
 
 #[cfg(target_os = "linux")]
+use crate::fresh_build::production_capabilities::ProductionVideoBackend;
+#[cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fs;
@@ -633,11 +635,16 @@ pub(crate) fn initial_cargo_build_args(options: &FreshBuildOptions) -> Vec<OsStr
     cargo_args
 }
 
-/// The Linux product declares `video`, so its executable must link GStreamer.
-/// Nothing else is shipped, so this is the whole contract.
+/// Verify the binary matches the declared production video backend: a
+/// `LinkedGstreamer` Linux product must link GStreamer, a `None`/minimal
+/// product must not, and no Linux build may link WPE via DT_NEEDED.
 #[cfg(target_os = "linux")]
-pub(crate) fn verify_built_product(_options: &FreshBuildOptions, binary: &Path) -> Result<()> {
-    let expected = "LinkedGstreamer";
+pub(crate) fn verify_built_product(options: &FreshBuildOptions, binary: &Path) -> Result<()> {
+    let video_backend = options.production_capabilities.video_backend();
+    let expected = match video_backend {
+        ProductionVideoBackend::LinkedGstreamer => "LinkedGstreamer",
+        ProductionVideoBackend::None => "NoVideo",
+    };
     // LC_ALL=C: readelf localizes the "Shared library: [...]" tag (e.g.
     // zh_CN prints "共享库"), which would break the English-only grep below
     // even when the binary is correctly linked.
@@ -663,12 +670,22 @@ pub(crate) fn verify_built_product(_options: &FreshBuildOptions, binary: &Path) 
     let has_gstreamer = dynamic
         .lines()
         .any(|line| line.contains("Shared library: [libgst"));
-    if !has_gstreamer {
-        return Err(format!(
-            "{} does not satisfy the {expected} product contract (GStreamer linkage present: {has_gstreamer})",
-            binary.display()
-        )
-        .into());
+    match video_backend {
+        ProductionVideoBackend::LinkedGstreamer if !has_gstreamer => {
+            return Err(format!(
+                "{} does not satisfy the {expected} product contract (GStreamer linkage present: {has_gstreamer})",
+                binary.display()
+            )
+            .into());
+        }
+        ProductionVideoBackend::None if has_gstreamer => {
+            return Err(format!(
+                "{} must not link GStreamer for the {expected} product contract",
+                binary.display()
+            )
+            .into());
+        }
+        _ => {}
     }
     let has_linked_wpe = dynamic.lines().any(|line| {
         line.contains("Shared library: [libWPE") || line.contains("Shared library: [libwpe")
