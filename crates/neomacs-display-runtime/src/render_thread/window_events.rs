@@ -956,11 +956,19 @@ impl RenderApp {
                     if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
                         let _ = window_state.render.clear_ime_preedit();
                     }
+                    // XIM/XCompose commits are text-only window events: winit
+                    // delivers no modifier flags with them, but libX11
+                    // preserves the final key's `xkey.state` on the synthetic
+                    // `keycode = 0` commit event, so the render thread's
+                    // cooked modifiers still describe the chord the user held
+                    // (Super for `s-⌚`, Hyper for `H-`).  Re-attach them
+                    // instead of sending a bare character.
+                    let modifiers = self.cook_modifiers(ModifierEventKind::Ordinary).bits();
                     for ch in text.chars() {
                         if ch != '\0' {
                             self.comms.send_input(InputEvent::Key {
                                 key: FrontendKey::Character(ch),
-                                modifiers: 0,
+                                modifiers,
                                 pressed: true,
                                 emacs_frame_id: self.keyboard_frame_for_window_event(window_id),
                             });

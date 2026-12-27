@@ -584,7 +584,7 @@ strip = "none"
 # `nagy/neomacs-winit` `neomacs-0.31.0-beta.5` branch on top of
 # `neomacs-deps/winit` a0985aed; adds `ModifiersState::HYPER` from XKB's Hyper
 # virtual modifier.
-winit = { git = "https://github.com/nagy/neomacs-winit", rev = "ed7c3dc4e79482f45f680f705dbc6f9f81d42483" }
+winit = { git = "https://github.com/nagy/neomacs-winit", rev = "a552a0ea962d6853102884c051de862f32040abb" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
