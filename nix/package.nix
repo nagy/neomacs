@@ -5,6 +5,9 @@
   source,
   version,
   wpeWebkit,
+  # Build the fork's minimal product: no WPE/webview, video/GStreamer or
+  # neo-term, while keeping the JIT, jemalloc and SQLite features.
+  minimal ? false,
 }:
 let
   inherit (pkgs) lib;
@@ -12,9 +15,16 @@ let
     (builtins.fromTOML (builtins.readFile (source + "/parity-reference.toml"))).emacs_version;
   craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
   cargoSrc = craneLib.cleanCargoSource source;
-  productionCapabilities = import ./production-capabilities.nix {
-    inherit lib pkgs source;
-  };
+  productionCapabilities =
+    if minimal then
+      {
+        cargoFeatures = [ ];
+        videoBackend = "none";
+      }
+    else
+      import ./production-capabilities.nix {
+        inherit lib pkgs source;
+      };
   dependencies = import ./dependencies.nix {
     inherit lib pkgs wpeWebkit;
   };
@@ -23,10 +33,23 @@ let
     "neomacs"
   ];
   cargoFeatures = map (feature: "neomacs/${feature}") productionCapabilities.cargoFeatures;
-  cargoFeatureArgs = lib.optionals (cargoFeatures != [ ]) [
-    "--features"
-    (lib.concatStringsSep "," cargoFeatures)
+  minimalCargoFeatures = [
+    "neomacs/jit"
+    "neomacs/platform-allocator"
+    "neomacs/sqlite"
   ];
+  cargoFeatureArgs =
+    if minimal then
+      [
+        "--no-default-features"
+        "--features"
+        (lib.concatStringsSep "," minimalCargoFeatures)
+      ]
+    else
+      lib.optionals (cargoFeatures != [ ]) [
+        "--features"
+        (lib.concatStringsSep "," cargoFeatures)
+      ];
   cargoBuildArgs = lib.concatStringsSep " " (cargoPackages ++ cargoFeatureArgs);
   runtimeLibs = dependencies.productionBuildInputs productionCapabilities;
   videoEnabled = builtins.elem "video" productionCapabilities.cargoFeatures;
@@ -45,6 +68,9 @@ let
     env = {
       CARGO_PROFILE = "release";
       NEOMACS_BUILD_PROFILE = "release";
+    }
+    // lib.optionalAttrs minimal {
+      NEOMACS_MINIMAL_PRODUCT = "1";
     };
     nativeBuildInputs = [
       rustToolchain
@@ -124,6 +150,11 @@ let
       "--set-default"
       "NEOMACS_RUNTIME_ROOT"
       "\"$out/share/neomacs\""
+    ]
+    ++ lib.optionals minimal [
+      "--set-default"
+      "NEOMACS_DISABLE_WPE"
+      "1"
     ]
     ++ linuxWrapArgs;
 in
@@ -229,10 +260,15 @@ craneLib.buildPackage (
 
     passthru = {
       inherit gnuEmacsVersion gstreamerRuntime productionCapabilities;
+      withTreeSitter = true;
     };
 
     meta = {
-      description = "GPU-accelerated Emacs-compatible editor written in Rust";
+      description =
+        if minimal then
+          "GPU-accelerated Emacs-compatible editor written in Rust (minimal build)"
+        else
+          "GPU-accelerated Emacs-compatible editor written in Rust";
       homepage = "https://github.com/eval-exec/neomacs";
       license = lib.licenses.gpl3Plus;
       mainProgram = "neomacs";
