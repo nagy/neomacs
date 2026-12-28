@@ -474,7 +474,13 @@ pub(super) fn chrome_height_pixels(
             WindowChromeLine::TabLine => snapshot.tab_line_height,
         })
         .filter(|height| *height > 0);
-    Ok(measured.unwrap_or(frame.char_height.max(1.0) as i64))
+    Ok(measured
+        .or_else(|| {
+            frame
+                .measured_chrome_height(wid, line)
+                .filter(|height| *height > 0)
+        })
+        .unwrap_or(frame.char_height.max(1.0) as i64))
 }
 
 /// Vertical text-area box `(window_y, window_height)` for scroll-bar placement,

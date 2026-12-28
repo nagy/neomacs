@@ -2183,6 +2183,61 @@ pub enum WindowChromeLine {
     ModeLine,
 }
 
+/// Last measured pixel heights of a window's three chrome lines.
+///
+/// GNU keeps these on `struct window` (`w->mode_line_height`,
+/// `w->header_line_height`, `w->tab_line_height`) and only drops them when
+/// redisplay observes a changed height (`src/window.h:375`,
+/// `src/xdisp.c:21455`). They are not part of the redisplay geometry cache
+/// and must survive a frame-wide cache invalidation such as minibuffer
+/// repositioning after a split.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeasuredWindowChromeHeights {
+    pub mode_line_height: i64,
+    pub header_line_height: i64,
+    pub tab_line_height: i64,
+}
+
+impl MeasuredWindowChromeHeights {
+    pub const fn height(self, line: WindowChromeLine) -> i64 {
+        match line {
+            WindowChromeLine::ModeLine => self.mode_line_height,
+            WindowChromeLine::HeaderLine => self.header_line_height,
+            WindowChromeLine::TabLine => self.tab_line_height,
+        }
+    }
+
+    fn from_snapshot(snapshot: &WindowDisplaySnapshot) -> Option<Self> {
+        let height = |rect: Option<TransportRect>, measured: i64| {
+            if snapshot.regions_materialized
+                && let Some(rect) = rect
+                && rect.x >= 0.0
+                && rect.y >= 0.0
+                && rect.width.is_finite()
+                && rect.height.is_finite()
+                && rect.width >= 0.0
+                && rect.height >= 0.0
+            {
+                let pixels = rect.height as i64;
+                if pixels > 0 {
+                    return pixels;
+                }
+            }
+            measured.max(0)
+        };
+        let heights = Self {
+            mode_line_height: height(snapshot.regions.mode_line, snapshot.mode_line_height),
+            header_line_height: height(snapshot.regions.header_line, snapshot.header_line_height),
+            tab_line_height: height(snapshot.regions.tab_line, snapshot.tab_line_height),
+        };
+        (snapshot.regions_materialized
+            || heights.mode_line_height > 0
+            || heights.header_line_height > 0
+            || heights.tab_line_height > 0)
+            .then_some(heights)
+    }
+}
+
 /// Everything a posn's AREA slot can name.
 ///
 /// GNU fills it from two different places: `make_lispy_position`'s window
@@ -4876,6 +4931,10 @@ pub struct Frame {
     /// [`Frame::shared_scroll_carried_snapshot`], [`Frame::set_scroll_carried_snapshot`],
     /// and [`Frame::clear_scroll_carried_cache`].
     pub(crate) scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
+    /// Last measured chrome-line heights per leaf window, kept across
+    /// redisplay-cache invalidation like GNU's `w->mode_line_height`,
+    /// `w->header_line_height`, and `w->tab_line_height`.
+    pub(crate) measured_chrome_heights: HashMap<WindowId, MeasuredWindowChromeHeights>,
     /// Exact accepted TTY frame-pool numeric cells, independent of a leaf's
     /// surviving redisplay cache. One frame mutator replaces a fully initialized
     /// Arc only at validated presentation prepare; concurrent readers retain
@@ -8544,6 +8603,51 @@ impl Frame {
         self.redisplay_cache.get(&id).cloned()
     }
 
+    /// Last measured height of one chrome line for WINDOW-ID, if redisplay has
+    /// measured it. Survives `invalidate_display_state` and presentation
+    /// replacement so a frame-wide cache clear does not turn an untouched
+    /// window's measured chrome back into the char-height estimate.
+    pub fn measured_chrome_height(&self, id: WindowId, line: WindowChromeLine) -> Option<i64> {
+        self.measured_chrome_heights
+            .get(&id)
+            .map(|heights| heights.height(line))
+    }
+
+    fn record_snapshot_chrome_heights(&mut self, snapshot: &WindowDisplaySnapshot) {
+        let Some(heights) = MeasuredWindowChromeHeights::from_snapshot(snapshot) else {
+            return;
+        };
+        if snapshot.regions_materialized {
+            // A complete materialized publication is authoritative for all
+            // three lines, including absent chrome the window no longer asks
+            // for (the pre-redisplay estimate then applies again).
+            self.measured_chrome_heights
+                .insert(snapshot.window_id, heights);
+            return;
+        }
+        // Partial/placeholder snapshots report only the bands they measured.
+        // Keep the other bands' last measured heights instead of zeroing them.
+        if heights.mode_line_height <= 0
+            && heights.header_line_height <= 0
+            && heights.tab_line_height <= 0
+        {
+            return;
+        }
+        let entry = self
+            .measured_chrome_heights
+            .entry(snapshot.window_id)
+            .or_default();
+        if heights.mode_line_height > 0 {
+            entry.mode_line_height = heights.mode_line_height;
+        }
+        if heights.header_line_height > 0 {
+            entry.header_line_height = heights.header_line_height;
+        }
+        if heights.tab_line_height > 0 {
+            entry.tab_line_height = heights.tab_line_height;
+        }
+    }
+
     /// Keep only the cache entries `keep` accepts. Does not touch the
     /// scroll-carried cache; the caller clears that when the presentation
     /// changes.
@@ -8559,7 +8663,10 @@ impl Frame {
         &mut self,
         entries: impl IntoIterator<Item = (WindowId, Arc<WindowDisplaySnapshot>)>,
     ) {
-        self.redisplay_cache.extend(entries);
+        for (id, snapshot) in entries {
+            self.record_snapshot_chrome_heights(&snapshot);
+            self.redisplay_cache.insert(id, snapshot);
+        }
     }
 
     /// Drop one window's completed snapshot. The scroll-carried entry is
@@ -8578,7 +8685,10 @@ impl Frame {
         entries: impl IntoIterator<Item = (WindowId, Arc<WindowDisplaySnapshot>)>,
     ) {
         self.redisplay_cache.clear();
-        self.redisplay_cache.extend(entries);
+        for (id, snapshot) in entries {
+            self.record_snapshot_chrome_heights(&snapshot);
+            self.redisplay_cache.insert(id, snapshot);
+        }
         self.scroll_carried_cache.clear();
     }
 
@@ -8588,6 +8698,7 @@ impl Frame {
         id: WindowId,
         snapshot: Arc<WindowDisplaySnapshot>,
     ) {
+        self.record_snapshot_chrome_heights(&snapshot);
         self.redisplay_cache.insert(id, snapshot);
     }
 
@@ -10083,6 +10194,7 @@ impl Frame {
             presentation_state: FramePresentationState::default(),
             redisplay_cache: HashMap::default(),
             scroll_carried_cache: HashMap::default(),
+            measured_chrome_heights: HashMap::default(),
             tty_posn_pool: None,
             tty_posn_pool_can_repartition: false,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
@@ -10309,6 +10421,9 @@ impl Frame {
         self.tree.invalidate_display_state();
         self.redisplay_cache.clear();
         self.scroll_carried_cache.clear();
+        let live = self.live_window_ids_with_minibuffer();
+        self.measured_chrome_heights
+            .retain(|id, _| live.contains(id));
     }
 
     pub fn reposition_minibuffer_below_root(&mut self) {
@@ -10412,15 +10527,27 @@ impl Frame {
             }
             _ => {
                 let bounds = *window.bounds();
-                let (tab_h, header_h, mode_h, left_offset) =
-                    snapshot.map_or((0, 0, 0, 0), |snapshot| {
+                let measured = |line| {
+                    self.measured_chrome_height(id, line)
+                        .filter(|height| *height > 0)
+                        .unwrap_or(0)
+                };
+                let (tab_h, header_h, mode_h, left_offset) = snapshot.map_or(
+                    (
+                        measured(WindowChromeLine::TabLine),
+                        measured(WindowChromeLine::HeaderLine),
+                        measured(WindowChromeLine::ModeLine),
+                        0,
+                    ),
+                    |snapshot| {
                         (
                             snapshot.tab_line_height,
                             snapshot.header_line_height,
                             snapshot.mode_line_height,
                             snapshot.text_area_left_offset,
                         )
-                    });
+                    },
+                );
                 let body_width = (bounds.width.round() as i64 - left_offset).max(0);
                 (bounds, tab_h, header_h, mode_h, left_offset, body_width)
             }

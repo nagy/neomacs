@@ -6913,6 +6913,233 @@ fn window_chrome_height_queries_prefer_last_redisplay_snapshot_when_available() 
 }
 
 #[test]
+fn split_window_preserves_measured_chrome_heights_for_untouched_sibling() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*split-chrome*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    {
+        let buffer = ev.edit.buffers.get_mut(buf).expect("buffer");
+        buffer.set_buffer_local("mode-line-format", Value::string("%b"));
+        buffer.set_buffer_local("header-line-format", Value::string("HEADER"));
+        buffer.set_buffer_local("tab-line-format", Value::string("TAB"));
+    }
+    let w_a = {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.char_width = 8.0;
+        frame.char_height = 17.0;
+        frame.selected_window
+    };
+    let a_width = ev
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .find_window(w_a)
+        .expect("window A")
+        .bounds()
+        .width as i64;
+    let b_width = a_width / 2;
+    super::builtin_set_window_new_pixel(
+        &mut ev,
+        &[Value::make_window(w_a.0), Value::fixnum(a_width - b_width)],
+    )
+    .expect("stage A width");
+    let split = super::builtin_split_window_internal(
+        &mut ev,
+        &[
+            Value::make_window(w_a.0),
+            Value::fixnum(b_width),
+            Value::T,
+            Value::NIL,
+        ],
+    )
+    .expect("split-window-internal right");
+    let w_b = crate::window::WindowId(split.as_window_id().expect("new window"));
+    let a_bounds = *ev
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .find_window(w_a)
+        .expect("window A")
+        .bounds();
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame
+            .prepare_and_activate_display_presentation_for_test(
+                crate::window::geometry::PresentationId::new(1),
+                vec![crate::window::WindowDisplaySnapshot {
+                    window_id: w_a,
+                    regions: crate::window::PresentedWindowRegions {
+                        outer: neomacs_display_protocol::types::Rect::new(
+                            a_bounds.x,
+                            a_bounds.y,
+                            a_bounds.width,
+                            a_bounds.height,
+                        ),
+                        text_body: neomacs_display_protocol::types::Rect::new(
+                            a_bounds.x,
+                            a_bounds.y,
+                            a_bounds.width,
+                            a_bounds.height,
+                        ),
+                        tab_line: Some(neomacs_display_protocol::types::Rect::new(
+                            a_bounds.x,
+                            a_bounds.y,
+                            a_bounds.width,
+                            19.0,
+                        )),
+                        header_line: Some(neomacs_display_protocol::types::Rect::new(
+                            a_bounds.x,
+                            a_bounds.y + 19.0,
+                            a_bounds.width,
+                            21.0,
+                        )),
+                        mode_line: Some(neomacs_display_protocol::types::Rect::new(
+                            a_bounds.x,
+                            a_bounds.y + a_bounds.height - 25.0,
+                            a_bounds.width,
+                            25.0,
+                        )),
+                        ..Default::default()
+                    },
+                    regions_materialized: true,
+                    mode_line_height: 25,
+                    header_line_height: 21,
+                    tab_line_height: 19,
+                    ..crate::window::WindowDisplaySnapshot::default()
+                }],
+            )
+            .expect("presented chrome geometry");
+    }
+    let a = Value::make_window(w_a.0);
+    let mode_before = super::builtin_window_mode_line_height(&mut ev, &[a]).expect("mode line");
+    let header_before =
+        super::builtin_window_header_line_height(&mut ev, &[a]).expect("header line");
+    let tab_before = super::builtin_window_tab_line_height(&mut ev, &[a]).expect("tab line");
+    let body_before =
+        super::builtin_window_body_height(&mut ev, &[a, Value::T]).expect("body height");
+    assert_eq!(mode_before, Value::fixnum(25));
+    assert_eq!(header_before, Value::fixnum(21));
+    assert_eq!(tab_before, Value::fixnum(19));
+
+    let b_height = ev
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .find_window(w_b)
+        .expect("window B")
+        .bounds()
+        .height as i64;
+    let new_height = b_height / 2;
+    super::builtin_set_window_new_pixel(
+        &mut ev,
+        &[
+            Value::make_window(w_b.0),
+            Value::fixnum(b_height - new_height),
+        ],
+    )
+    .expect("stage B height");
+    let split = super::builtin_split_window_internal(
+        &mut ev,
+        &[
+            Value::make_window(w_b.0),
+            Value::fixnum(new_height),
+            Value::NIL,
+            Value::NIL,
+        ],
+    );
+    assert!(
+        split.is_ok(),
+        "split-window-internal below failed: {split:?}"
+    );
+    assert!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame")
+            .redisplay_snapshot(w_a)
+            .is_none(),
+        "split-window must invalidate the frame's redisplay cache"
+    );
+
+    assert_eq!(
+        super::builtin_window_mode_line_height(&mut ev, &[a]).expect("mode line after split"),
+        mode_before,
+        "untouched A keeps its measured mode-line height across B's split"
+    );
+    assert_eq!(
+        super::builtin_window_header_line_height(&mut ev, &[a]).expect("header line after split"),
+        header_before,
+        "untouched A keeps its measured header-line height across B's split"
+    );
+    assert_eq!(
+        super::builtin_window_tab_line_height(&mut ev, &[a]).expect("tab line after split"),
+        tab_before,
+        "untouched A keeps its measured tab-line height across B's split"
+    );
+    assert_eq!(
+        super::builtin_window_body_height(&mut ev, &[a, Value::T])
+            .expect("body height after split"),
+        body_before,
+        "untouched A's body height must not jump when B is split"
+    );
+}
+
+#[test]
+fn minibuffer_reposition_preserves_measured_chrome_heights() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*chrome-reposition*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    let wid = ev.frame_manager().get(fid).expect("frame").selected_window;
+    {
+        let buffer = ev.edit.buffers.get_mut(buf).expect("buffer");
+        buffer.set_buffer_local("mode-line-format", Value::string("%b"));
+        buffer.set_buffer_local("header-line-format", Value::string("HEADER"));
+        buffer.set_buffer_local("tab-line-format", Value::string("TAB"));
+    }
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.char_height = 17.0;
+        frame.commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id: wid,
+            mode_line_height: 25,
+            header_line_height: 21,
+            tab_line_height: 19,
+            ..crate::window::WindowDisplaySnapshot::default()
+        }]);
+        // Partial snapshots report only measured bands; keep the others.
+        frame.commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id: wid,
+            mode_line_height: 25,
+            ..crate::window::WindowDisplaySnapshot::default()
+        }]);
+        frame.recalculate_minibuffer_bounds();
+    }
+    assert_eq!(
+        super::builtin_window_mode_line_height(&mut ev, &[Value::make_window(wid.0)])
+            .expect("mode line after minibuffer reposition"),
+        Value::fixnum(25),
+        "minibuffer repositioning must not discard measured mode-line heights"
+    );
+    assert_eq!(
+        super::builtin_window_header_line_height(&mut ev, &[Value::make_window(wid.0)])
+            .expect("header line after minibuffer reposition"),
+        Value::fixnum(21),
+        "partial snapshot must not discard header line's last measured height"
+    );
+    assert_eq!(
+        super::builtin_window_tab_line_height(&mut ev, &[Value::make_window(wid.0)])
+            .expect("tab line after minibuffer reposition"),
+        Value::fixnum(19),
+        "partial snapshot must not discard tab line's last measured height"
+    );
+}
+
+#[test]
 fn window_body_pixel_edges_begin_below_rendered_header_and_tab_lines() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
