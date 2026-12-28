@@ -1663,11 +1663,49 @@ pub(crate) fn set_window_configuration_with_options(
             }
         }
 
-        eval.gnu_mark_frame_window_change(snapshot.frame_id);
         let frame_to_select = match options.selected_frame {
             SelectedFrameRestoration::RestoreSaved => Some(snapshot.frame_id),
             SelectedFrameRestoration::KeepSelected => selected_frame_before_restore,
         };
+        // GNU `Fset_window_configuration` ends with
+        // `select_window (data->current_window, Qnil, false)`: the restored
+        // selected window's frame and buffer become current, `record_buffer`
+        // updates the buffer lists and runs `buffer-list-update-hook`, and then
+        // the saved current buffer is restored with `Fset_buffer`.
+        let restored_selected_buffer =
+            eval.frame_manager()
+                .get(snapshot.frame_id)
+                .and_then(|frame| {
+                    frame
+                        .find_window(frame.selected_window)
+                        .and_then(crate::window::Window::buffer_id)
+                });
+        if let Some(buffer_id) = restored_selected_buffer {
+            let _ = eval.frame_manager_mut().select_frame(snapshot.frame_id);
+            eval.set_current_buffer_unrecorded(buffer_id)?;
+            let run_buffer_list_hook = {
+                let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+                crate::emacs_core::window_cmds::record_buffer_in_state(
+                    frames,
+                    &mut buffers,
+                    buffer_id,
+                    snapshot.frame_id,
+                )?;
+                !buffers.buffer_hooks_inhibited(buffer_id)
+            };
+            if run_buffer_list_hook {
+                crate::emacs_core::buffer::run_buffer_list_update_hook(eval)?;
+            }
+            if let Some(saved_buffer) = snapshot.current_buffer
+                && eval.edit.buffers.get(saved_buffer).is_some()
+            {
+                eval.set_current_buffer_unrecorded(saved_buffer)?;
+            } else {
+                eval.set_current_buffer_unrecorded(buffer_id)?;
+            }
+        }
+
+        eval.gnu_mark_frame_window_change(snapshot.frame_id);
         if let Some(frame_id) = frame_to_select {
             let _ = eval.frame_manager_mut().select_frame(frame_id);
         }

@@ -1591,6 +1591,63 @@ fn set_window_configuration_preserves_reused_window_history_across_gc() {
 }
 
 #[test]
+fn set_window_configuration_records_restored_buffer_and_runs_buffer_list_update_hook() {
+    crate::test_utils::init_test_tracing();
+    let result = eval_one_with_frame(
+        crate::test_utils::new_context,
+        r#"(let* ((w (selected-window))
+                  (b1 (get-buffer-create "wcfg-hook-a"))
+                  (b2 (get-buffer-create "wcfg-hook-b"))
+                  (seen nil)
+                  cfg)
+             (set-window-buffer w b1)
+             (setq cfg (current-window-configuration))
+             (set-window-buffer w b2)
+             (setq buffer-list-update-hook
+                   (list (lambda ()
+                           (setq seen
+                                 (cons (list (buffer-name (current-buffer))
+                                             (buffer-name (window-buffer (selected-window))))
+                                       seen)))))
+             (set-window-configuration cfg)
+             (list (nreverse seen)
+                   (buffer-name (current-buffer))
+                   (buffer-name (window-buffer w))))"#,
+    );
+    assert_eq!(
+        result,
+        r#"OK ((("*scratch*" "wcfg-hook-b") ("wcfg-hook-a" "wcfg-hook-a")) "*scratch*" "wcfg-hook-a")"#
+    );
+}
+
+#[test]
+fn set_window_configuration_records_unchanged_restored_buffer() {
+    crate::test_utils::init_test_tracing();
+    let result = eval_one_with_frame(
+        crate::test_utils::new_context,
+        r#"(let* ((w (selected-window))
+                  (b (get-buffer-create "wcfg-same-hook"))
+                  (seen nil))
+             (set-window-buffer w b)
+             (setq cfg (current-window-configuration)
+                   buffer-list-update-hook
+                   (list (lambda ()
+                           (setq seen
+                                 (cons (list (buffer-name (current-buffer))
+                                             (buffer-name (window-buffer (selected-window))))
+                                       seen)))))
+             (set-window-configuration cfg)
+             (list (nreverse seen)
+                   (buffer-name (current-buffer))
+                   (buffer-name (window-buffer w))))"#,
+    );
+    assert_eq!(
+        result,
+        r#"OK ((("wcfg-same-hook" "wcfg-same-hook")) "*scratch*" "wcfg-same-hook")"#
+    );
+}
+
+#[test]
 fn window_end_greater_than_start() {
     crate::test_utils::init_test_tracing();
     // Check that window-end and window-start return valid positions.
