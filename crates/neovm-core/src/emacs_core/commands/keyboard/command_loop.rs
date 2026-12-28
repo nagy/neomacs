@@ -1007,6 +1007,14 @@ impl CommandLoopHost for Context {
                 self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
             }
 
+            // GNU `command_loop_1` (keyboard.c:1584-1596) clears this
+            // command's translated keys (`this_command_key_count`), then
+            // refreshes a live prefix echo at the command boundary and
+            // cancels echoing otherwise, before the mark/selection block.
+            // `raw_keybuf` stays intact until the next reader entry.
+            self.set_translated_command_keys(Vec::new());
+            self.finish_command_key_echo()?;
+
             // GNU runs the deactivate-mark / select-active-regions block
             // strictly AFTER post-command-hook and command-history updates:
             // keyboard.c:1597-1648, with `call0 (Qdeactivate_mark)` at 1611
@@ -1063,12 +1071,6 @@ impl CommandLoopHost for Context {
             {
                 self.finalize_kbd_macro_runtime_chars();
             }
-
-            // GNU `command_loop_1` calls `cancel_echoing` at the command
-            // boundary: the rendered key sequence remains visible, but the
-            // next ordinary input no longer treats it as keyboard-owned and
-            // cannot append another command's events to it.
-            self.cancel_key_echo_state();
 
             // Keyboard audit Finding 9: auto-save-interval check.
             // GNU `keyboard.c:1491-1506`:

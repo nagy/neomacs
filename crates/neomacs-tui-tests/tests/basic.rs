@@ -75,6 +75,43 @@ fn control_x_prefix_echo_has_no_trailing_dash() {
 }
 
 #[test]
+fn prefix_argument_echo_matches_gnu() {
+    let (mut gnu, mut neo) = boot_pair("");
+
+    send_both(&mut gnu, &mut neo, "C-u");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.trim_end() == "C-u-")
+    });
+    assert_eq!(gnu.row_text(ROWS - 1).trim_end(), "C-u-");
+    assert_eq!(neo.row_text(ROWS - 1).trim_end(), "C-u-");
+    assert_pair_exact_display("prefix_argument_echo_after_cu", &gnu, &neo);
+
+    send_both(&mut gnu, &mut neo, "1");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.trim_end() == "C-u 1-")
+    });
+    assert_eq!(gnu.row_text(ROWS - 1).trim_end(), "C-u 1-");
+    assert_eq!(neo.row_text(ROWS - 1).trim_end(), "C-u 1-");
+    assert_pair_exact_display("prefix_argument_echo_after_digit", &gnu, &neo);
+
+    send_both(&mut gnu, &mut neo, "C-g");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.trim_end() == "Quit")
+    });
+    assert_eq!(gnu.row_text(ROWS - 1).trim_end(), "Quit");
+    assert_eq!(neo.row_text(ROWS - 1).trim_end(), "Quit");
+    assert_pair_exact_display("prefix_argument_echo_after_quit", &gnu, &neo);
+
+    send_both(&mut gnu, &mut neo, "M-1");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.trim_end() == "C-u 1-")
+    });
+    assert_eq!(gnu.row_text(ROWS - 1).trim_end(), "C-u 1-");
+    assert_eq!(neo.row_text(ROWS - 1).trim_end(), "C-u 1-");
+    assert_pair_exact_display("prefix_argument_echo_after_meta_digit", &gnu, &neo);
+}
+
+#[test]
 fn terminal_resize_updates_frame_geometry() {
     const TARGET_ROWS: u16 = 30;
     const TARGET_COLS: u16 = 100;

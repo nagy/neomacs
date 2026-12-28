@@ -562,7 +562,8 @@ fn help_prefix_echo_faces_semantic_key_bindings() {
 
     let echo = eval
         .prefix_echo_message(&[Value::fixnum(8)])
-        .expect("help prefix echo");
+        .expect("help prefix echo")
+        .expect("help prefix echo string");
     let text = echo.as_utf8_str().expect("UTF-8 help prefix echo");
     assert_eq!(text, "C-h (Type ? for further options, C-q for quick help)");
 
@@ -607,7 +608,10 @@ fn pending_key_echo_drops_the_start_decoration_when_the_next_key_arrives() {
     eval.assign("echo-keystrokes-help", Value::T);
     let events = [Value::fixnum(17), Value::fixnum(49)]; // C-q 1
 
-    let start = eval.prefix_echo_message(&events).expect("start echo");
+    let start = eval
+        .prefix_echo_message(&events)
+        .expect("start echo")
+        .expect("start echo string");
     assert_eq!(
         start.as_utf8_str().expect("UTF-8 start echo"),
         "C-q 1- (C-h for help)",
@@ -616,12 +620,250 @@ fn pending_key_echo_drops_the_start_decoration_when_the_next_key_arrives() {
 
     let refresh = eval
         .prefix_echo_plain_message(&events)
-        .expect("refresh echo");
+        .expect("refresh echo")
+        .expect("refresh echo string");
     assert_eq!(
         refresh.as_utf8_str().expect("UTF-8 refresh echo"),
         "C-q 1",
         "`echo_update` rebuilds the pending keys without the dash and hint"
     );
+}
+
+#[test]
+fn help_event_suffix_precedes_following_pending_keys() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("help-char", Value::fixnum(8));
+    eval.assign("help-event-list", Value::list(vec![Value::symbol("help")]));
+    let events = [Value::fixnum(8), Value::fixnum('k' as i64)];
+    let echo = eval
+        .prefix_echo_plain_message(&events)
+        .expect("multi-key help echo")
+        .expect("multi-key help echo string");
+    assert_eq!(
+        echo.as_utf8_str(),
+        Some("C-h (Type ? for further options, C-q for quick help) k")
+    );
+}
+
+#[test]
+fn key_echo_includes_internal_echo_keystrokes_prefix_before_pending_keys() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("echo-keystrokes-help", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (fset 'internal-echo-keystrokes-prefix
+                   (lambda () (and prefix-arg "C-u 2")))
+             (setq prefix-arg 2)
+             nil)"#,
+    )
+    .expect("install prefix echo stub");
+
+    assert_eq!(
+        eval.prefix_echo_plain_message(&[])
+            .expect("prefix-only refresh echo")
+            .expect("prefix-only refresh string")
+            .as_utf8_str(),
+        Some("C-u 2")
+    );
+    assert_eq!(
+        eval.prefix_echo_message(&[])
+            .expect("prefix-only start echo")
+            .expect("prefix-only start string")
+            .as_utf8_str(),
+        Some("C-u 2-")
+    );
+
+    let events = [Value::fixnum('1' as i64)];
+    assert_eq!(
+        eval.prefix_echo_plain_message(&events)
+            .expect("prefix and key refresh echo")
+            .expect("prefix and key refresh string")
+            .as_utf8_str(),
+        Some("C-u 2 1")
+    );
+
+    let prompt = eval
+        .eval_str("\"Key: \"")
+        .expect("prompt string")
+        .as_lisp_string()
+        .expect("prompt LispString")
+        .clone();
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate {
+            prompt: Some(prompt.clone()),
+        },
+    );
+    eval.finish_command_key_echo()
+        .expect("prompt and prefix publish");
+    assert_eq!(eval.current_message_text().as_deref(), Some("Key: C-u 2-"));
+
+    eval.assign("prefix-arg", Value::NIL);
+    assert_eq!(
+        eval.prefix_echo_plain_message(&events)
+            .expect("plain key echo")
+            .expect("plain key echo string")
+            .as_utf8_str(),
+        Some("1")
+    );
+    eval.set_current_message(Some(prompt.clone()));
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate {
+            prompt: Some(prompt),
+        },
+    );
+    eval.redecorate_immediate_key_echo()
+        .expect("prompt-only redecorate");
+    assert_eq!(eval.current_message_text().as_deref(), Some("Key: "));
+}
+
+#[test]
+fn delayed_key_echo_arms_for_prefix_arg_without_pending_keys() {
+    let mut eval = crate::test_utils::new_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.assign("echo-keystrokes", Value::fixnum(1));
+    eval.eval_str(
+        r#"(progn
+             (fset 'internal-echo-keystrokes-prefix
+                   (lambda () (and prefix-arg "C-u 1")))
+             (setq prefix-arg 1)
+             nil)"#,
+    )
+    .expect("install prefix echo stub");
+
+    assert!(
+        eval.delayed_key_echo_deadline(None)
+            .expect("deadline check")
+            .is_some(),
+        "GNU read_char arms delayed echo when internal-echo-keystrokes-prefix is non-nil"
+    );
+    eval.assign("prefix-arg", Value::NIL);
+    assert_eq!(
+        eval.delayed_key_echo_deadline(None)
+            .expect("deadline check"),
+        None,
+        "no pending keys and no prefix must remain silent"
+    );
+}
+
+#[test]
+fn command_boundary_refreshes_live_prefix_echo_and_cancels_otherwise() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("echo-keystrokes-help", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (fset 'internal-echo-keystrokes-prefix
+                   (lambda () (and prefix-arg "C-u 1")))
+             (setq prefix-arg 1)
+             nil)"#,
+    )
+    .expect("install prefix echo stub");
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate { prompt: None },
+    );
+
+    eval.finish_command_key_echo().expect("boundary refresh");
+    assert_eq!(eval.current_message_text().as_deref(), Some("C-u 1-"));
+    assert!(matches!(
+        eval.command_loop().keyboard.kboard.key_echo_state_copied(),
+        KeyEchoState::Immediate { .. }
+    ));
+
+    eval.assign("prefix-arg", Value::NIL);
+    eval.finish_command_key_echo().expect("boundary cancel");
+    assert!(matches!(
+        eval.command_loop().keyboard.kboard.key_echo_state_copied(),
+        KeyEchoState::Inactive
+    ));
+}
+
+#[test]
+fn redecorating_key_echo_does_not_invoke_prefix_hook_again() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("echo-keystrokes-help", Value::NIL);
+    eval.eval_str(
+        r#"(progn
+             (setq key-echo-hook-calls 0)
+             (fset 'internal-echo-keystrokes-prefix
+                   (lambda ()
+                     (setq key-echo-hook-calls (1+ key-echo-hook-calls))
+                     "C-u 1"))
+             nil)"#,
+    )
+    .expect("install counting prefix stub");
+    let message = eval
+        .eval_str("\"C-u 1\"")
+        .expect("plain prefix string")
+        .as_lisp_string()
+        .expect("prefix LispString")
+        .clone();
+    eval.set_current_message(Some(message));
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate { prompt: None },
+    );
+    eval.redecorate_immediate_key_echo()
+        .expect("redecorate prefix echo");
+    assert_eq!(eval.current_message_text().as_deref(), Some("C-u 1-"));
+    assert_eq!(
+        eval.eval_str("key-echo-hook-calls").expect("hook count"),
+        Value::fixnum(0),
+        "echo_dash reuses the current echo string instead of calling echo_update's hook"
+    );
+}
+
+#[test]
+fn key_echo_propagates_non_string_prefix_hook_result() {
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str("(fset 'internal-echo-keystrokes-prefix (lambda () 42))")
+        .expect("install bad prefix stub");
+    assert!(eval.prefix_echo_plain_message(&[]).is_err());
+}
+
+#[test]
+fn command_boundary_propagates_prefix_hook_signal() {
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        "(fset 'internal-echo-keystrokes-prefix (lambda () (signal 'error '(\"boom\"))))",
+    )
+    .expect("install signaling prefix stub");
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate { prompt: None },
+    );
+    assert!(eval.finish_command_key_echo().is_err());
+}
+
+#[test]
+fn redecorating_unibyte_dash_echo_does_not_duplicate_dash() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("echo-keystrokes-help", Value::NIL);
+    let message = neovm_value::heap_types::LispString::from_unibyte(vec![b'C', 0xff, b'-']);
+    eval.set_current_message(Some(message));
+    let before = eval
+        .current_message_value()
+        .expect("current message")
+        .as_lisp_string()
+        .expect("message string")
+        .as_bytes()
+        .to_vec();
+    neovm_eval::test_support::authority::set_key_echo_state_for_test(
+        &mut eval,
+        KeyEchoState::Immediate { prompt: None },
+    );
+    eval.redecorate_immediate_key_echo()
+        .expect("unibyte dash redecorate");
+    let after = eval
+        .current_message_value()
+        .expect("current message")
+        .as_lisp_string()
+        .expect("message string")
+        .as_bytes()
+        .to_vec();
+    assert_eq!(after, before);
+    assert_eq!(after.last(), Some(&b'-'));
 }
 
 #[test]
