@@ -5946,6 +5946,43 @@ fn modify_frame_parameters_tab_bar_lines_reflows_root_window_tree() {
 }
 
 #[test]
+fn gui_modify_frame_parameters_preserves_measured_tab_bar_height() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.char_width = 10.0;
+        frame.char_height = 17.0;
+        frame.displays_chrome = true;
+        frame.set_known_parameter(FrameParam::TabBarLines, Value::fixnum(1));
+        // Measured redisplay height of the tab-bar face and its box.
+        frame.tab_bar_height = 19;
+    }
+
+    let out = ev.eval_str_each(
+        "(modify-frame-parameters nil '((buffer-list nil) (buried-buffer-list nil)))\
+         (modify-frame-parameters nil '((left-fringe . 9)))",
+    );
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    assert_eq!(
+        ev.frame_manager().get(fid).expect("frame").tab_bar_height,
+        19,
+        "unrelated frame parameter writes must not clobber the measured tab-bar height"
+    );
+
+    let out = ev.eval_str_each(
+        "(modify-frame-parameters nil '((tab-bar-lines . 0)))\
+         (modify-frame-parameters nil '((tab-bar-lines . 1)))",
+    );
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
+    let frame = ev.frame_manager().get(fid).expect("frame");
+    assert_eq!(frame.tab_bar_height, 17);
+}
+
+#[test]
 fn modify_frame_parameters_tty_menu_bar_lines_defers_and_clamps_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());

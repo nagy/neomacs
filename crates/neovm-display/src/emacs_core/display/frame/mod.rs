@@ -3786,7 +3786,13 @@ fn modify_frame_parameters_rooted(
         }
     }
     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-        if frame_uses_window_system_pixels(frame) || !frame.displays_chrome {
+        if frame_uses_window_system_pixels(frame) {
+            // GNU's GUI `x_set_tab_bar_lines` only changes the tab-bar height
+            // when lines toggle between zero and nonzero. Unrelated parameter
+            // writes must keep the pixel height measured by redisplay (the
+            // tab-bar face and its box can be taller than one text line).
+            frame.sync_bar_heights_from_parameters();
+        } else if !frame.displays_chrome {
             frame.sync_tab_bar_height_from_parameters();
             frame.sync_bar_heights_from_parameters();
         } else if sync_other_non_window_bars {

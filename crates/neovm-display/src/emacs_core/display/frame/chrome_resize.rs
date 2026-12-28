@@ -6,7 +6,9 @@ use super::super::window_cmds::{
     frame_text_height_pixels,
 };
 use super::implied_resize::{self, ImpliedResizeReason, ResizeAxis, ResizePolicy};
-use crate::window::{DisplayFrameExt, FrameId, FrameManager, GuiResizeDelivery, PendingGuiResize};
+use crate::window::{
+    DisplayFrameExt, FrameId, FrameManager, FrameParam, GuiResizeDelivery, PendingGuiResize,
+};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
@@ -50,6 +52,7 @@ pub(super) struct ChromeChange {
     reason: ImpliedResizeReason,
     allocation: (u32, u32),
     non_text: (u32, u32),
+    sync_tab_bar_height: bool,
 }
 
 impl ChromeChange {
@@ -86,6 +89,14 @@ impl ChromeChange {
         if !super::frame_uses_window_system_pixels(frame) || frame.parameter(name) == Some(value) {
             return Ok(None);
         }
+        let sync_tab_bar_height = reason == ImpliedResizeReason::TabBarLines && {
+            let old_lines = frame
+                .known_frame_parameter_int(FrameParam::TabBarLines)
+                .unwrap_or(0)
+                .max(0);
+            let new_lines = value.as_int().filter(|&n| n >= 0).unwrap_or(0);
+            old_lines == 0 || new_lines == 0
+        };
         let non_text = (
             frame_non_text_total_width_pixels_in_state(&frames, fid),
             frame_non_text_total_height_pixels(frame),
@@ -120,6 +131,7 @@ impl ChromeChange {
             reason,
             allocation,
             non_text,
+            sync_tab_bar_height,
         }))
     }
 
@@ -131,7 +143,9 @@ impl ChromeChange {
     ) -> Result<Option<ChromeResizeTarget>, Flow> {
         if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
             frame.sync_bar_heights_from_parameters();
-            frame.sync_tab_bar_height_from_parameters();
+            if self.sync_tab_bar_height {
+                frame.sync_tab_bar_height_from_parameters();
+            }
         }
         // GNU adjust_frame_size obtains both minima before evaluating the
         // inhibition predicate. These calls can invoke Lisp and change policy.
